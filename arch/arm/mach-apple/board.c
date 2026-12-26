@@ -1879,17 +1879,30 @@ static bool apple_seed_has_pk(void)
 	return false;
 }
 
+#ifdef J715_DISPOSABLE_TRIAL
+#include "j715-trial.h"
+
+/*
+ * Disposable trial build only. Any refusal or EFI return resets.
+ * The configured Stage 2 retains its original direct UKI path.
+ */
+#else /* J715_DISPOSABLE_TRIAL */
 /*
  * The only boot under the enforce policy: the removable-media EFI path of
  * the internal ESP, which on the secure path is a signed UKI, started with
  * UEFI Secure Boot in force. Anything else, or a return, resets.
  */
+#endif /* J715_DISPOSABLE_TRIAL */
 static const char * const enforced_env[][2] = {
 	{ "aurora_secure_boot",
+#ifdef J715_DISPOSABLE_TRIAL
+	  "if j715_trial; then bootefi ${kernel_addr_r} ${fdtcontroladdr}; fi; "
+#else /* J715_DISPOSABLE_TRIAL */
 	  "echo AURORA_UBOOT_SECURE: verified EFI on internal ESP; "
 	  "if test -n \"${fw_dev_part}\"; then "
 	  "load nvme ${fw_dev_part} ${kernel_addr_r} EFI/BOOT/BOOTAA64.EFI && "
 	  "bootefi ${kernel_addr_r} ${fdtcontroladdr}; fi; "
+#endif /* J715_DISPOSABLE_TRIAL */
 	  "echo AURORA_UBOOT_SECURE_FAIL: no verified EFI application started; "
 	  "sleep 10; reset" },
 	{ "aurora_secure_nokeys",
@@ -1897,9 +1910,16 @@ static const char * const enforced_env[][2] = {
 	  "carries no Secure Boot keys; sleep 10; reset" },
 };
 
+#ifdef J715_DISPOSABLE_TRIAL
+static void apple_enforced_late_init(bool ready)
+{
+	bool ok = ready && apple_boot_enforced() &&
+		  IS_ENABLED(CONFIG_EFI_SECURE_BOOT) &&
+#else /* J715_DISPOSABLE_TRIAL */
 static void apple_enforced_late_init(void)
 {
 	bool ok = IS_ENABLED(CONFIG_EFI_SECURE_BOOT) &&
+#endif /* J715_DISPOSABLE_TRIAL */
 		  CONFIG_IS_ENABLED(ENV_IS_NOWHERE) && apple_seed_has_pk();
 	int i;
 
@@ -2273,8 +2293,12 @@ int board_late_init(void)
 	if (status)
 		log_warning("late_init: Failed to set run time variables\n");
 
+#ifdef J715_DISPOSABLE_TRIAL
+	apple_enforced_late_init(!status);
+#else /* J715_DISPOSABLE_TRIAL */
 	if (apple_boot_enforced())
 		apple_enforced_late_init();
+#endif /* J715_DISPOSABLE_TRIAL */
 
 	return 0;
 }
