@@ -66,6 +66,33 @@ static bool j715_uki(char *dev, char *path, const u8 *pin)
 	return !memcmp(digest, pin, sizeof(digest));
 }
 
+/* A reconfig name alone does not imply a second, usable Linux resource.
+ * Require the J715 layout after Aura publishes its WD2 handoff. This checks
+ * the description only. It does not prove that the watchdog is running.
+ */
+static bool j715_wdt_resources(ofnode wdt)
+{
+	static const char names[] = "wdt\0reconfig";
+	fdt_size_t primary_size, route_size;
+	fdt_addr_t primary, route;
+	const char *list;
+	int len;
+
+	list = ofnode_get_property(wdt, "reg-names", &len);
+	if (!list || len != (int)sizeof(names) || memcmp(list, names, sizeof(names)) ||
+	    ofnode_read_size(wdt, "u-boot,noautostart") != 0 ||
+	    ofnode_read_size(wdt, "reg") != 4 * sizeof(u64))
+		return false;
+
+	primary = ofnode_get_addr_size_index(wdt, 0, &primary_size);
+	if (primary != 0x3882b0000ULL || primary_size != 0x4000)
+		return false;
+	route = ofnode_get_addr_size_index(wdt, 1, &route_size);
+	return route && route != FDT_ADDR_T_NONE && !(route & 3) &&
+	       route_size == sizeof(u32) &&
+	       (route < primary || route >= primary + 0x30);
+}
+
 static bool j715_trial_ready(void)
 {
 	ofnode top = ofnode_path("/chosen/aurora,boot-security");
@@ -83,6 +110,7 @@ static bool j715_trial_ready(void)
 	    !ofnode_device_is_compatible(wdt, "apple,t8132-wdt") ||
 	    !ofnode_read_bool(wdt, "u-boot,noautostart") ||
 	    ofnode_stringlist_search(wdt, "reg-names", "reconfig") != 1 ||
+	    !j715_wdt_resources(wdt) ||
 	    !j715_prop(top, "stage", "stage2") ||
 	    !j715_prop(top, "policy", "enforce") ||
 	    !j715_prop(top, "state", "verified") ||
